@@ -17,6 +17,20 @@ try {
 
 const appId = typeof __app_id !== 'undefined' ? __app_id : 'java-bronze-app';
 
+// ==========================================
+// 1.5 Local Storage Fallback (GitHub Pages版)
+// Firebase未設定時は、苦手問題リストをブラウザ内に保存する。
+// Gemini APIキーは利用者自身のものをブラウザ内にのみ保存する。
+// ==========================================
+const LS_WRONG_KEY = 'javabronze_wrong_ids';
+const LS_API_KEY = 'javabronze_gemini_api_key';
+const loadWrongIds = () => {
+  try { return JSON.parse(localStorage.getItem(LS_WRONG_KEY) || '[]'); } catch (e) { return []; }
+};
+const saveWrongIds = (ids) => {
+  try { localStorage.setItem(LS_WRONG_KEY, JSON.stringify(ids)); } catch (e) {}
+};
+
 let app, auth, db;
 if (Object.keys(firebaseConfig).length > 0) {
   try {
@@ -973,6 +987,9 @@ export default function App() {
   ]);
   const [chatInput, setChatInput] = useState('');
   const [isChatLoading, setIsChatLoading] = useState(false);
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [hasApiKey, setHasApiKey] = useState(() => { try { return !!localStorage.getItem(LS_API_KEY); } catch (e) { return false; } });
+  const [showKeyForm, setShowKeyForm] = useState(false);
   const chatEndRef = useRef(null);
 
   // ------------------------------------------
@@ -1005,8 +1022,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!user || !db) return;
-    
+    if (!user || !db) {
+      // Firebase未設定時はローカル保存から読み込む
+      setWrongAnswerIds(loadWrongIds());
+      return;
+    }
+
     // Listen to wrong answers subcollection
     const wrongAnswersRef = collection(db, 'artifacts', appId, 'users', user.uid, 'wrongAnswers');
     const unsubscribe = onSnapshot(wrongAnswersRef, (snapshot) => {
@@ -1129,7 +1150,17 @@ export default function App() {
 
     setShowExplanation(true);
 
-    // 分野別学習モードのときは、その場でFirebaseに結果を保存
+    // 分野別学習モードのときは、その場で結果を保存（Firebase、なければローカル）
+    if (!(user && db)) {
+      const isCorrectLocal = checkCorrect(currentQ.correctAnswers, uAns);
+      setWrongAnswerIds(prev => {
+        const next = !isCorrectLocal
+          ? Array.from(new Set([...prev, currentQ.id]))
+          : prev.filter(id => id !== currentQ.id);
+        saveWrongIds(next);
+        return next;
+      });
+    }
     if (user && db) {
       const isCorrect = checkCorrect(currentQ.correctAnswers, uAns);
       const docRef = doc(db, 'artifacts', appId, 'users', user.uid, 'wrongAnswers', String(currentQ.id));
@@ -1160,7 +1191,20 @@ export default function App() {
   };
 
   const handleSubmit = async () => {
-    // 総合・復習モードの場合のみ、最後にまとめてDB更新（分野別は1問ずつ更新済み）
+    // 総合・復習モードの場合のみ、最後にまとめて保存（分野別は1問ずつ更新済み）
+    if (quizType !== 'category' && !(user && db)) {
+      setWrongAnswerIds(prev => {
+        let next = [...prev];
+        for (const q of currentQuestions) {
+          const a = userAnswers[q.id] || [];
+          const ok = checkCorrect(q.correctAnswers, a);
+          if (!ok) { if (!next.includes(q.id)) next.push(q.id); }
+          else { next = next.filter(id => id !== q.id); }
+        }
+        saveWrongIds(next);
+        return next;
+      });
+    }
     if (quizType !== 'category' && user && db) {
       for (const q of currentQuestions) {
         const uAns = userAnswers[q.id] || [];
@@ -1233,7 +1277,12 @@ ${context}
         systemInstruction: { parts: [{ text: systemPrompt }] },
       };
 
-      const apiKey = ""; // API key is handled automatically in this environment
+      const apiKey = (() => { try { return localStorage.getItem(LS_API_KEY) || ''; } catch (e) { return ''; } })();
+      if (!apiKey) {
+        setChatHistory(prev => [...prev, { role: 'model', parts: [{ text: 'AIチューターを使うには、Gemini APIキーの設定が必要です。チャット上部の「APIキー設定」から、ご自身のAPIキーを入力してください（キーはこのブラウザ内にのみ保存され、外部に送信されることはありません）。' }] }]);
+        setIsChatLoading(false);
+        return;
+      }
       const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
 
       const response = await fetch(apiUrl, {
@@ -1280,6 +1329,12 @@ ${context}
           <p className="text-xs text-gray-400 flex items-center justify-center">
             <CheckCircle size={14} className="mr-1 text-green-500" />
             学習データはクラウドに同期されています
+          </p>
+        )}
+        {!authChecking && !user && (
+          <p className="text-xs text-gray-400 flex items-center justify-center">
+            <CheckCircle size={14} className="mr-1 text-green-500" />
+            学習データはこのブラウザに保存されます
           </p>
         )}
       </div>
@@ -1692,6 +1747,36 @@ ${context}
                 <h3 className="font-bold">AIチューターに質問</h3>
               </div>
             </div>
+
+            {/* API Key Settings */}
+            <div className="px-4 py-2 bg-indigo-50 border-b border-indigo-100 text-xs flex items-center justify-between shrink-0">
+              <span className="text-indigo-900">{hasApiKey ? 'Gemini APIキー：設定済み' : 'Gemini APIキー：未設定（AIへの質問に必要です）'}</span>
+              <button onClick={() => setShowKeyForm(!showKeyForm)} className="text-indigo-600 font-bold underline shrink-0 ml-2">{showKeyForm ? '閉じる' : 'APIキー設定'}</button>
+            </div>
+            {showKeyForm && (
+              <div className="p-3 bg-white border-b border-gray-200 shrink-0 space-y-2">
+                <input
+                  type="password"
+                  value={apiKeyInput}
+                  onChange={(e) => setApiKeyInput(e.target.value)}
+                  placeholder="Gemini APIキーを入力"
+                  className="w-full p-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                <div className="flex space-x-2">
+                  <button
+                    onClick={() => { if (apiKeyInput.trim()) { try { localStorage.setItem(LS_API_KEY, apiKeyInput.trim()); } catch (e) {} setHasApiKey(true); setApiKeyInput(''); setShowKeyForm(false); } }}
+                    className="flex-1 bg-indigo-600 text-white py-1.5 rounded-lg text-xs font-bold hover:bg-indigo-700"
+                  >保存する</button>
+                  {hasApiKey && (
+                    <button
+                      onClick={() => { try { localStorage.removeItem(LS_API_KEY); } catch (e) {} setHasApiKey(false); }}
+                      className="flex-1 bg-gray-200 text-gray-700 py-1.5 rounded-lg text-xs font-bold hover:bg-gray-300"
+                    >削除する</button>
+                  )}
+                </div>
+                <p className="text-[11px] text-gray-500 leading-relaxed">キーはこのブラウザ内にのみ保存されます。取得方法：Google AI Studio（aistudio.google.com）で無料で発行できます。</p>
+              </div>
+            )}
 
             {/* Messages Area */}
             <div className="flex-grow overflow-y-auto p-4 space-y-4 bg-gray-50">

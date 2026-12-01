@@ -38,3 +38,18 @@ Java SE Bronze（試験番号 1Z0-818-JPN）の受験対策のために自作し
 ## 制作方法について
 
 本制作物は、AI（Google Gemini）を活用して制作しました。要件の決定・問題の精査・機能追加の判断・実際の学習での検証は本人が行い、Gemini は実装の支援に用いました。
+
+## 公開デモ（GitHub Pages）
+
+ブラウザでそのまま動くデモを公開しています：https://masaopp20040722-hash.github.io/javabronze-app/
+
+- 学習データ（苦手問題リスト）は、利用者のブラウザ内（localStorage）に保存されます。アカウント登録は不要です。
+- AIチューターは、利用者自身の Gemini APIキー（Google AI Studioで無料発行可）をチャット画面の「APIキー設定」から入力して使います。キーはブラウザ内にのみ保存されます。
+
+## 開発・ビルド
+
+```bash
+npm install
+npm run dev     # 開発サーバー
+npm run build   # 本番ビルド（dist/ を生成）
+```
